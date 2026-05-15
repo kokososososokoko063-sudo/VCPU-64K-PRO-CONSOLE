@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>محاكي وحدة الألعاب 64KB - 2BPP GPU</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0f172a; color: #cbd5e1; font-family: 'Courier New', Courier, monospace; }
+        .console-bg { background: linear-gradient(135deg, #1e293b, #0f172a); }
+        
+        /* شاشة المحاكي */
+        canvas {
+            background-color: #9bbc0f; /* لون الـ Gameboy الكلاسيكي كخلفية */
+            border: 8px solid #334155;
+            border-radius: 8px;
+            width: 384px; height: 384px;
+            image-rendering: pixelated;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5), inset 0 0 15px rgba(0,0,0,0.5);
+        }
+        
+        .panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        .panel-title { color: #38bdf8; font-weight: bold; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; border-bottom: 1px solid #334155; padding-bottom: 5px; }
+        
+        textarea.editor { background: #020617; color: #a3e635; border: 1px solid #334155; width: 100%; height: 350px; padding: 12px; font-family: 'Courier New', monospace; font-size: 13px; resize: none; outline: none; border-radius: 4px; }
+        textarea.editor:focus { border-color: #38bdf8; box-shadow: 0 0 0 1px #38bdf8; }
+		
+		/* تنسيق الشاشة في وضع ملء الشاشة (Fullscreen) */
+		canvas:fullscreen {
+    		width: 100vw !important;
+    		height: 100vh !important;
+    		object-fit: contain; /* للحفاظ على المربع (Aspect Ratio) بدون تشوه */
+    		border: none;
+    		border-radius: 0;
+    		background-color: #000; /* خلفية سوداء للمنطقة الفارغة */
+		}
+		
+		/* الحاوية الرئيسية كشريط أدوات */
+		.theme-toolbar {
+			max-width: fit-content; /* يتمدد حسب المحتوى */
+			min-width: 300px;
+			margin: 20px; /* مسافة عن الحواف */
+		}
+
+		/* تحسين شكل دوائر الألوان */
+		.color-wrapper {
+			position: relative;
+			width: 32px; /* أصغر قليلاً لتوفير المساحة */
+			height: 32px;
+			border-radius: 8px; /* زوايا أنعم */
+			overflow: hidden;
+			border: 2px solid #475569;
+			transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+			cursor: pointer;
+		}
+
+		.color-wrapper:hover {
+			transform: translateY(-3px);
+			border-color: #3b82f6;
+			box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+		}
+
+		input[type="color"] {
+			position: absolute;
+			top: -10px;
+			left: -10px;
+			width: 50px;
+			height: 50px;
+			cursor: pointer;
+			border: none;
+			background: none;
+		}
+
+		/* إظهار العناصر بشكل مرن */
+		#customInputs:not(.hidden) {
+			display: flex;
+			animation: slideIn 0.4s ease-out;
+		}
+
+		#divider:not(.hidden) {
+			display: block;
+		}
+
+		@keyframes slideIn {
+			from { opacity: 0; transform: translateX(-20px); }
+			to { opacity: 1; transform: translateX(0); }
+		}
+		
+		canvas:-webkit-full-screen { width: 100vw !important; height: 100vh !important; object-fit: contain; border: none; background-color: #000; }
+		canvas:-moz-full-screen { width: 100vw !important; height: 100vh !important; object-fit: contain; border: none; background-color: #000; }
+        
+        /* أزرار التحكم (Gamepad) */
+        .dpad-btn { background: #334155; border: 2px solid #1e293b; color: white; border-radius: 4px; display: flex; justify-content: center; align-items: center; cursor: pointer; user-select: none; font-weight: bold; }
+        .dpad-btn:active, .dpad-btn.pressed { background: #64748b; transform: scale(0.95); }
+        .action-btn { background: #b91c1c; border: 2px solid #7f1d1d; color: white; border-radius: 50%; width: 45px; height: 45px; display: flex; justify-content: center; align-items: center; cursor: pointer; user-select: none; font-weight: bold; box-shadow: 0 4px 0 #7f1d1d; }
+        .action-btn:active, .action-btn.pressed { transform: translateY(4px); box-shadow: 0 0 0 #7f1d1d; }
+        .btn-b { background: #ca8a04; border-color: #854d0e; box-shadow: 0 4px 0 #854d0e; }
+        .btn-x { background: #0369a1; border-color: #0c4a6e; box-shadow: 0 4px 0 #0c4a6e; }
+        .btn-y { background: #15803d; border-color: #14532d; box-shadow: 0 4px 0 #14532d; }
+
+        .ram-view { display: grid; grid-template-columns: repeat(16, 1fr); gap: 1px; font-size: 11px; }
+        .ram-cell { padding: 2px; text-align: center; background: #0f172a; color: #64748b; }
+        .ram-cell.pc-active { background: #a3e635; color: #000; font-weight: bold; }
+        .ram-cell.data { color: #facc15; }
+        .ram-cell.vram-data { color: #38bdf8; }
+    </style>
+</head>
+<body class="p-4 console-bg min-h-screen flex flex-col gap-4">
+
+    <!-- Header & ROM Controls -->
+    <div class="max-w-7xl mx-auto w-full flex flex-col lg:flex-row justify-between items-end border-b border-slate-700 pb-3 gap-4">
+        <div>
+            <h1 class="text-3xl font-black text-white drop-shadow-md">64K PRO-CONSOLE <span class="text-sm text-sky-400 font-normal">2BPP GPU</span></h1>
+            <p class="text-xs text-slate-400 mt-1">Memory: 64KB | VRAM: 4KB (128x128) | Opcodes: 85 | 16 Regs + DT/INP</p>
+        </div>
+        
+        <div class="flex flex-wrap items-center gap-3 bg-slate-800 p-2 rounded-lg border border-slate-600 shadow-inner">
+            <div class="flex gap-2 mr-4 border-l border-slate-600 pl-4">
+                <button id="btnExportROM" class="bg-purple-600 hover:bg-purple-500 text-white px-3 py-1.5 rounded text-xs font-bold transition">حفظ ROM</button>
+                <label for="importROM" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded text-xs font-bold transition cursor-pointer">تحميل ROM</label>
+                <input type="file" id="importROM" accept=".rom,.bin" class="hidden">
+            </div>
+
+            <div class="flex gap-2">
+                <button id="btnAssemble" class="bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 rounded text-sm font-bold transition">تجميع (Build)</button>
+                <button id="btnStep" class="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded text-sm font-bold transition shadow-lg shadow-amber-900/50">خطوة (Step)</button>
+				<button id="btnRun" class="bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded text-sm font-bold transition w-24 shadow-lg shadow-green-900/50">تشغيل</button>
+            </div>
+			
+			<div class="flex items-center gap-2 border-r border-slate-600 pr-3 mr-1">
+    			<select id="exampleSelect" class="bg-slate-700 hover:bg-slate-600 text-white px-2 py-1.5 rounded text-xs font-bold transition cubic-bezier cursor-pointer outline-none border border-slate-500">
+        			<option value="">جاري فحص مجلد examples...</option>
+    			</select>
+			</div>
+        </div>
+    </div>
+
+    <!-- حاوية التحكم الرئيسية -->
+    <div class="theme-controller bg-slate-900 p-6 rounded-xl shadow-2xl border border-slate-700 w-fit">
+        <label class="block text-slate-400 text-sm mb-2 font-bold uppercase tracking-wider">Choose Theme</label>
+    
+        <select id="themeSelect" class="bg-slate-800 text-white p-3 rounded-lg w-full border border-slate-600 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer transition-all">
+            <option value="classic">GameBoy Classic (Green)</option>
+            <option value="grayscale">Pocket (Grayscale)</option>
+            <option value="virtual">Virtual Boy (Red)</option>
+            <option value="classicrev">Classic Reverse</option>
+            <option value="custom"> Custom Palette...</option>
+        </select>
+
+        <!-- حاوية الألوان المخصصة -->
+        <div id="customInputs" class="hidden mt-6 pt-4 border-t border-slate-700">
+            <p class="text-slate-400 text-xs mb-3 text-center">Customize: Lightest → Darkest</p>
+            <div class="flex gap-4 justify-center">
+                <div class="color-wrapper"><input type="color" id="c1" value="#9bbc0f"></div>
+                <div class="color-wrapper"><input type="color" id="c2" value="#8bac0f"></div>
+                <div class="color-wrapper"><input type="color" id="c3" value="#306230"></div>
+                <div class="color-wrapper"><input type="color" id="c4" value="#0f380f"></div>
+            </div>
+        </div>
+    </div>
+
+	<script>
+    	const themeSelect = document.getElementById('themeSelect');
+    	const customInputs = document.getElementById('customInputs');
+    	const colorPickers = ['c1', 'c2', 'c3', 'c4'].map(id => document.getElementById(id));
+
+    	// وظيفة تحويل Hex إلى RGB (لأن النظام يحتاج مصفوفة أرقام)
+    	function hexToRgb(hex) {
+        	const r = parseInt(hex.slice(1, 3), 16);
+        	const g = parseInt(hex.slice(3, 5), 16);
+        	const b = parseInt(hex.slice(5, 7), 16);
+        	return [r, g, b];
+    	}
+
+    	// وظيفة لتحديث لوحة الألوان بناءً على الاختيار
+    	function updatePalette() {
+        	const themes = {
+            	classic: [[155, 188, 15], [139, 172, 15], [48, 98, 48], [15, 56, 15]],
+            	grayscale: [[255, 255, 255], [170, 170, 170], [85, 85, 85], [0, 0, 0]],
+            	virtual: [[20, 0, 0], [120, 0, 0], [200, 0, 0], [255, 0, 0]],
+            	classicrev: [[15, 56, 15], [48, 98, 48], [139, 172, 15], [155, 188, 15]]
+        	};
+
+        	if (themeSelect.value === 'custom') {
+            	customInputs.classList.remove('hidden'); // إظهار مربعات الألوان
+            	sys.palette = colorPickers.map(picker => hexToRgb(picker.value));
+        	} else {
+            	customInputs.classList.add('hidden'); // إخفاء مربعات الألوان
+            	sys.palette = themes[themeSelect.value];
+        	}
+    	}
+
+    	// الاستماع لتغيير القائمة
+    	themeSelect.onchange = updatePalette;
+
+    	// الاستماع لتغيير أي لون مخصص وتحديثه فوراً
+    	colorPickers.forEach(picker => {
+        	picker.oninput = () => {
+            	if (themeSelect.value === 'custom') updatePalette();
+        	};
+    	});
+	</script>
+	
+	<div class="max-w-7xl mx-auto w-full grid grid-cols-1 lg:grid-cols-3 gap-4">
+        
+        <!-- Left: Game Console Area -->
+        <div class="flex flex-col gap-4">
+            <div class="panel flex justify-center items-center flex-col relative">
+                <div class="panel-title w-full flex justify-between items-center mb-4">
+                    <span>128x128 2BPP Display</span>
+                    <button id="btnFullscreen" class="bg-slate-700 hover:bg-slate-600 text-white px-2 py-1 rounded text-xs transition border border-slate-500 shadow hover:shadow-md cursor-pointer">
+                        ⛶ تكبير الشاشة
+                    </button>
+                </div>
+                <canvas id="display" width="128" height="128"></canvas>
+                
+                <!-- Gamepad UI -->
+                <div class="mt-6 w-full flex justify-between px-4 items-center">
+                    <!-- D-Pad -->
+                    <div class="grid grid-cols-3 grid-rows-3 gap-1 w-24 h-24">
+                        <div></div>
+                        <div class="dpad-btn" id="btn-up" data-bit="0">▲</div>
+                        <div></div>
+                        <div class="dpad-btn" id="btn-left" data-bit="2">◀</div>
+                        <div class="bg-slate-700 rounded-sm"></div>
+                        <div class="dpad-btn" id="btn-right" data-bit="3">▶</div>
+                        <div></div>
+                        <div class="dpad-btn" id="btn-down" data-bit="1">▼</div>
+                        <div></div>
+                    </div>
+                    
+                    <!-- Action Buttons -->
+                    <div class="flex gap-2 transform rotate-[-15deg]">
+                        <div class="flex flex-col gap-6 mt-4">
+                            <div class="action-btn btn-y" id="btn-y" data-bit="7">Y</div>
+                            <div class="action-btn btn-b" id="btn-b" data-bit="5">B</div>
+                        </div>
+                        <div class="flex flex-col gap-6 mb-4">
+                            <div class="action-btn btn-x" id="btn-x" data-bit="6">X</div>
+                            <div class="action-btn action-btn-a" id="btn-a" data-bit="4">A</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="text-center w-full mt-2 text-[10px] text-slate-500">استخدم الأسهم و (Z, X, C, V) من الكيبورد</div>
+            </div>
+        </div>
+
+        <!-- Middle: Code -->
+        <div class="flex flex-col gap-4">
+            <div class="panel flex-1">
+                <div class="panel-title flex justify-between">
+                    <span>Assembly (2BPP Engine)</span>
+                    <span id="assemble-status" class="text-xs text-green-400"></span>
+                </div>
+                <textarea id="asm-editor" class="editor spellcheck='false'" dir="ltr">
+; لعبة تحريك شخصية باستخدام 4 ألوان (2BPP)
+; الذاكرة 0xE000 تحتوي على حالة الأزرار
+; R0=X, R1=Y
+
+INIT:
+  MOV R0, 60       ; موضع X
+  MOV R1, 60       ; موضع Y
+  LD_DT 60         ; ضبط المؤقت لمنع السرعة الزائدة
+
+MAIN_LOOP:
+  ; 1. مسح الشاشة
+  CLS
+  
+  ; 2. رسم الشخصية (2BPP)
+  LDI SPRITE_HERO
+  DRAW R0, R1, 8   ; رسم 8 صفوف
+  
+  ; 3. انتظار المؤقت (لجعل اللعبة 60 فريم/ث)
+WAIT_TIMER:
+  LD_R_DT R5
+  CMP R5, 0
+  JGT WAIT_TIMER
+  LD_DT 2          ; إعادة ضبط المؤقت
+
+  ; 4. قراءة الأزرار من المنفذ 0xE000
+  LDI 0xE000
+  LD R2, I         ; R2 الآن يحتوي على الأزرار
+
+CHECK_UP:
+  MOV R3, R2
+  AND R3, 1        ; فحص البت 0 (UP)
+  CMP R3, 1
+  JNE CHECK_DOWN
+  DEC R1           ; Y = Y - 1
+
+CHECK_DOWN:
+  MOV R3, R2
+  AND R3, 2        ; فحص البت 1 (DOWN)
+  CMP R3, 2
+  JNE CHECK_LEFT
+  INC R1           ; Y = Y + 1
+
+CHECK_LEFT:
+  MOV R3, R2
+  AND R3, 4        ; فحص البت 2 (LEFT)
+  CMP R3, 4
+  JNE CHECK_RIGHT
+  DEC R0           ; X = X - 1
+
+CHECK_RIGHT:
+  MOV R3, R2
+  AND R3, 8        ; فحص البت 3 (RIGHT)
+  CMP R3, 8
+  JNE CHECK_A
+  INC R0           ; X = X + 1
+
+CHECK_A:
+  MOV R3, R2
+  AND R3, 16       ; فحص البت 4 (زر A)
+  CMP R3, 16
+  JNE FRAME_END
+  ; إذا ضغط A، اجعل الشخصية تقفز (تغيير Y بسرعة)
+  SUB R1, 5
+
+FRAME_END:
+  JMP MAIN_LOOP
+
+; --- بيانات الشخصية بتنسيق 2BPP ---
+; كل صف بكسلات (8 بكسل) يحتاج 2 بايت
+; الألوان: 00=شفاف، 01=فاتح، 10=متوسط، 11=غامق
+SPRITE_HERO:
+; صف 1: قبعة (غامق 11) -> 0b11111111, 0b11111111
+  DB 0xFF, 0xFF
+; صف 2: وجه (فاتح 01) وعين (غامق 11)
+  DB 0b01011111, 0b11010101
+; صف 3: وجه
+  DB 0b01010101, 0b01010101
+; صف 4: جسم (متوسط 10)
+  DB 0b10101010, 0b10101010
+; صف 5: جسم
+  DB 0b10101010, 0b10101010
+; صف 6: حزام (غامق 11)
+  DB 0xFF, 0xFF
+; صف 7: أرجل (متوسط 10)
+  DB 0b10100000, 0b00001010
+; صف 8: أقدام (غامق 11)
+  DB 0b11110000, 0b00001111
+                </textarea>
+            </div>
+        </div>
+
+        <!-- Right: Architecture State -->
+        <div class="flex flex-col gap-4">
+            
+            <div class="panel">
+                <div class="panel-title text-green-400">Registers & Flags</div>
+                <div id="regs" class="grid grid-cols-4 gap-2 text-xs font-mono text-center mb-4">
+                    <!-- Regs Injected via JS -->
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                    <div class="bg-slate-800 p-2 rounded border border-slate-700">
+                        <span class="text-slate-400 block">PC (Program Ctr):</span>
+                        <span id="pc-val" class="text-lg font-bold text-white font-mono">0x0000</span>
+                    </div>
+                    <div class="bg-slate-800 p-2 rounded border border-slate-700">
+                        <span class="text-slate-400 block">I (Index Reg):</span>
+                        <span id="i-val" class="text-lg font-bold text-sky-400 font-mono">0x0000</span>
+                    </div>
+                    <div class="bg-slate-800 p-2 rounded border border-slate-700">
+                        <span class="text-slate-400 block">SP (Stack Ptr):</span>
+                        <span id="sp-val" class="text-lg font-bold text-purple-400 font-mono">0xFFFF</span>
+                    </div>
+                    <div class="bg-slate-800 p-2 rounded border border-slate-700">
+                        <span class="text-slate-400 block">DT (Delay Timer):</span>
+                        <span id="dt-val" class="text-lg font-bold text-yellow-400 font-mono">0</span>
+                    </div>
+                    <div class="col-span-2 bg-slate-800 p-2 rounded border border-slate-700 flex justify-between items-center">
+                        <span class="text-slate-400">Flags (Z, N, C):</span>
+                        <div>
+                            <span id="flag-z" class="bg-slate-700 text-slate-400 px-2 py-1 rounded mx-1">Z</span>
+                            <span id="flag-n" class="bg-slate-700 text-slate-400 px-2 py-1 rounded mx-1">N</span>
+                            <span id="flag-c" class="bg-slate-700 text-slate-400 px-2 py-1 rounded mx-1">C</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel flex-1 flex flex-col">
+                <div class="panel-title text-purple-400 flex justify-between items-center">
+                    <span>Memory Browser (64KB)</span>
+                    <select id="ram-page-select" class="bg-slate-800 border border-slate-600 text-white rounded outline-none p-1 text-xs">
+                        <!-- Pages injected -->
+                    </select>
+                </div>
+                <div id="ram-view" class="ram-view font-mono flex-1 content-start mt-2">
+                    <!-- RAM Cells -->
+                </div>
+                <div class="mt-2 text-[10px] text-slate-500 flex justify-between">
+                    <span>0x0000: ROM</span>
+                    <span>0x8000: VRAM</span>
+                    <span>0xE000: IO/Input</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. ISA Definition (54 Opcodes)
+        // ==========================================
+        const ISA = {
+            // System
+            NOP: { code: 0x00, type: 'NONE' }, CLS: { code: 0x01, type: 'NONE' }, RET: { code: 0x02, type: 'NONE' }, HALT: { code: 0x03, type: 'NONE' },
+            // Jumps (10)
+            JMP: { code: 0x10, type: 'A' }, CALL: { code: 0x11, type: 'A' }, JEQ: { code: 0x12, type: 'A' }, JNE: { code: 0x13, type: 'A' },
+            JGT: { code: 0x14, type: 'A' }, JLT: { code: 0x15, type: 'A' }, JGE: { code: 0x16, type: 'A' }, JLE: { code: 0x17, type: 'A' },
+			JZ: { code: 0x1C, type: 'A' }, 
+			JNZ: { code: 0x1D, type: 'A' },
+            CALL_Z: { code: 0x18, type: 'A' }, CALL_NZ: { code: 0x19, type: 'A' }, RET_Z: { code: 0x1A, type: 'NONE' }, RET_NZ: { code: 0x1B, type: 'NONE' },
+            // Memory / Load / Store (12)
+            LDI: { code: 0x20, type: 'A' },         // LDI Address (Load I)
+            LD: { code: 0x21, type: 'R_I' },        // LD R, [I] (or I, R) -> Assembler handles syntax
+            ST: { code: 0x22, type: 'R_I' },        // ST [I], R
+            MOV: { code: 0x23, type: 'R_V' },       // MOV R, Imm OR MOV R, R
+            // Timers & IO (4)
+            LD_DT: { code: 0x26, type: 'V' },       // LD DT, Imm
+            LD_R_DT: { code: 0x27, type: 'R' },     // LD R, DT
+            LD_DT_R: { code: 0x28, type: 'R' },     // LD DT, R
+            WAIT_KEY: { code: 0x29, type: 'R' },    // WAIT R (halts until key press, stores in R)
+            // Math (20)
+            ADD: { code: 0x30, type: 'R_V' }, SUB: { code: 0x31, type: 'R_V' }, MUL: { code: 0x32, type: 'R_V' }, DIV: { code: 0x33, type: 'R_V' },
+            MOD: { code: 0x34, type: 'R_V' }, INC: { code: 0x35, type: 'R' }, DEC: { code: 0x36, type: 'R' }, NEG: { code: 0x37, type: 'R' },
+            RAND: { code: 0x38, type: 'R_V' },      // RAND R, mask
+            // Logic & Bitwise (15)
+            AND: { code: 0x40, type: 'R_V' }, OR: { code: 0x41, type: 'R_V' }, XOR: { code: 0x42, type: 'R_V' }, NOT: { code: 0x43, type: 'R' },
+            SHL: { code: 0x44, type: 'R_V' }, SHR: { code: 0x45, type: 'R_V' }, 
+            BIT_SET: { code: 0x46, type: 'R_V' }, BIT_RES: { code: 0x47, type: 'R_V' }, BIT_TEST: { code: 0x48, type: 'R_V' }, BSWAP: { code: 0x49, type: 'R' },
+            // Compare (2)
+            CMP: { code: 0x50, type: 'R_V' },
+            // Stack (4)
+            PUSH: { code: 0x60, type: 'R' }, POP: { code: 0x61, type: 'R' }, PUSHF: { code: 0x62, type: 'NONE' }, POPF: { code: 0x63, type: 'NONE' },
+            // GPU / Advanced Graphics (5)
+            DRAW: { code: 0x70, type: 'R_R_V' },    // DRAW Rx, Ry, Height (2BPP mode)
+            PALETTE: { code: 0x71, type: 'V' },     // Switch palette profile
+            SCROLL_X: { code: 0x72, type: 'V' },    // Hardware scroll
+            SCROLL_Y: { code: 0x73, type: 'V' },
+            // I-Reg Math (4)
+            ADD_I: { code: 0x80, type: 'I_V' }      // ADD I, Imm/R
+        };
+
+        function getOpcodeSize(type) {
+            if(type === 'NONE') return 1;
+            if(type === 'R') return 2;
+            if(type === 'V') return 2;
+            if(type === 'A') return 3;
+            if(type === 'R_V') return 3; // R + (Reg or Imm)
+            if(type === 'R_I') return 2; // R + I (implicit)
+            if(type === 'R_R_V') return 4;
+            if(type === 'V_A') return 3;
+			if(type === 'I_V') return 3; // 1 (Opcode) + 1 (Data) + 1 (Padding)
+            return 1;
+        }
+
+        // ==========================================
+        // 2. Assembler
+        // ==========================================
+        class Assembler {
+            static parseVal(str, labels) {
+                if(!str) return 0;
+                str = str.trim();
+                if (labels && labels[str] !== undefined) return labels[str];
+                if (str.startsWith('0b')) return parseInt(str.substring(2), 2);
+                if (str.startsWith('0x')) return parseInt(str.substring(2), 16);
+                return parseInt(str, 10);
+            }
+            static isReg(str) { return str && str.toUpperCase().startsWith('R'); }
+            static parseReg(str) { return parseInt(str.toUpperCase().replace('R', ''), 16); }
+
+            static assemble(source) {
+                const lines = source.split('\n');
+                let rom = new Uint8Array(32768); // Max ROM size 32KB
+                let labels = {};
+                let addr = 0;
+
+                // Pass 1: Labels
+                lines.forEach(line => {
+                    let text = line.split(';')[0].trim();
+                    if (!text) return;
+                    if (text.endsWith(':')) { labels[text.slice(0, -1)] = addr; }
+                    else if (text.toUpperCase().startsWith('DB ')) {
+                        addr += text.substring(3).split(',').length;
+                    }
+                    else if (text.toUpperCase().startsWith('DW ')) {
+                        addr += text.substring(3).split(',').length * 2;
+                    }
+                    else {
+                        let op = text.split(/[\s,]+/)[0].toUpperCase();
+                        if(ISA[op]) addr += getOpcodeSize(ISA[op].type);
+                        else if(op==='MOV'||op==='ADD'||op==='SUB'||op==='CMP'||op==='AND') addr += 3; // Defaults
+                    }
+                });
+
+                // Pass 2: Compile
+                addr = 0;
+                lines.forEach(line => {
+                    let text = line.split(';')[0].trim();
+                    if (!text || text.endsWith(':')) return;
+
+                    if (text.toUpperCase().startsWith('DB ')) {
+                        text.substring(3).split(',').forEach(v => { rom[addr++] = this.parseVal(v) & 0xFF; }); return;
+                    }
+                    if (text.toUpperCase().startsWith('DW ')) {
+                        text.substring(3).split(',').forEach(v => { 
+                            let val = this.parseVal(v);
+                            rom[addr++] = (val >> 8) & 0xFF; rom[addr++] = val & 0xFF; 
+                        }); return;
+                    }
+
+                    let parts = text.split(/[\s,]+/);
+                    let op = parts[0].toUpperCase();
+                    let p1 = parts[1]; let p2 = parts[2]; let p3 = parts[3];
+                    
+                    let inst = ISA[op];
+                    if(!inst) throw new Error("Unknown Opcode: " + op);
+
+                    rom[addr++] = inst.code;
+
+                    if(inst.type === 'A') {
+                        let val = this.parseVal(p1, labels);
+                        rom[addr++] = (val >> 8) & 0xFF; rom[addr++] = val & 0xFF;
+                    } else if(inst.type === 'R_V') {
+                        rom[addr++] = this.parseReg(p1);
+                        if(this.isReg(p2)) { rom[addr-1] |= 0x80; rom[addr++] = this.parseReg(p2); } // Set top bit of Reg byte to indicate Reg-Reg
+                        else rom[addr++] = this.parseVal(p2, labels) & 0xFF;
+					} else if(inst.type === 'I_V') { // المعالجة الذكية لـ ADD_I
+						if (this.isReg(p1)) {
+							// إذا كان المعامل الأول سجلاً (مثل R8) نضع له علامة 0x80
+							rom[addr++] = this.parseReg(p1) | 0x80; 
+						} else {
+							// إذا كان رقماً عادياً، نمرره كما هو
+							rom[addr++] = this.parseVal(p1, labels) & 0xFF; 
+						}
+						// وضع بايت حشو (0x00) لكي يستمر طول التعليمة كـ 3 بايت ويتوافق مع المحاكي!
+						rom[addr++] = 0x00; 
+					} else if(inst.type === 'R') {
+                        rom[addr++] = this.parseReg(p1);
+                    } else if(inst.type === 'V') {
+                        rom[addr++] = this.parseVal(p1, labels) & 0xFF;
+                    } else if(inst.type === 'R_R_V') { // DRAW
+                        rom[addr++] = this.parseReg(p1);
+                        rom[addr++] = this.parseReg(p2);
+                        rom[addr++] = this.parseVal(p3, labels) & 0xFF;
+                    } else if(inst.type === 'R_I') { // LD R, I
+                        rom[addr++] = this.parseReg(p1 === 'I' ? p2 : p1); // Simplified LD/ST logic
+                    }
+					
+                });
+
+                return rom.slice(0, addr);
+            }
+        }
+
+        // ==========================================
+        // 3. System Architecture (CPU, Memory, GPU)
+        // ==========================================
+        class System {
+            constructor() {
+                this.ram = new Uint8Array(65536); // 64KB Total Space
+                this.regs = new Int16Array(16);
+                this.pc = 0; this.i = 0; this.sp = 0xFFFF;
+                this.dt = 0; // Delay Timer
+                
+                this.flagZ = false; this.flagN = false; this.flagC = false;
+                this.isRunning = false; this.halted = false;
+                
+                this.inputs = 0; // 8-bit input register mapped to 0xE000
+                
+                // Palette definition (2BPP: 4 colors) - Classic Gameboy Greens
+                this.palette = [
+                    [155, 188, 15, 0],   // 00: Transparent/Bg (Handled via alpha or bg draw)
+                    [139, 172, 15, 255], // 01: Light
+                    [48, 98, 48, 255],   // 10: Dark
+                    [15, 56, 15, 255]    // 11: Darkest
+                ];
+            }
+
+            reset() {
+                this.ram.fill(0); this.regs.fill(0);
+                this.pc = 0; this.i = 0; this.sp = 0xFFFF; this.dt = 0;
+                this.flagZ = false; this.flagN = false; this.flagC = false;
+                this.isRunning = false; this.halted = false;
+            }
+
+            loadROM(romArray) {
+                this.reset();
+                for(let j=0; j<romArray.length; j++) this.ram[j] = romArray[j];
+            }
+
+            updateFlags(res) { this.flagZ = (res === 0); this.flagN = (res < 0); }
+            push(v) { this.ram[this.sp--] = v; }
+            pop() { return this.ram[++this.sp]; }
+
+            // Fetch operand (Immediate or Register based on encoding)
+            fetchVal(isRegReg, byte) { return isRegReg ? this.regs[byte] : byte; }
+
+            clock() {
+                if (this.halted || this.pc >= 0x8000) { this.isRunning = false; return; }
+
+                // Map input to memory automatically
+                this.ram[0xE000] = this.inputs;
+
+                let op = this.ram[this.pc++];
+                let r1, r2, v, addr, isRegReg;
+
+                switch(op) {
+                    case ISA.NOP.code: break;
+                    case ISA.CLS.code: 
+                        for(let j=0x8000; j<0xA000; j++) this.ram[j]=0; 
+                        break;
+                    case ISA.HALT.code: this.halted = true; break;
+                    
+                    case ISA.MOV.code:
+                        r1 = this.ram[this.pc++];
+                        isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+                        v = this.ram[this.pc++];
+                        this.regs[r1] = this.fetchVal(isRegReg, v);
+                        break;
+                    
+                    case ISA.ADD.code:
+                        r1 = this.ram[this.pc++];
+                        isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+                        v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+                        let sum = this.regs[r1] + v;
+                        this.flagC = sum > 127 || sum < -128; // Simple overflow check for 8-bit
+                        this.regs[r1] = sum;
+                        this.updateFlags(this.regs[r1]);
+                        break;
+                    
+                    case ISA.SUB.code:
+                    case ISA.CMP.code:
+                        r1 = this.ram[this.pc++];
+                        isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+                        v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+                        let diff = this.regs[r1] - v;
+                        if(op === ISA.SUB.code) this.regs[r1] = diff;
+                        this.updateFlags(diff);
+                        break;
+                        
+                    case ISA.AND.code:
+                        r1 = this.ram[this.pc++];
+                        isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+                        this.regs[r1] &= this.fetchVal(isRegReg, this.ram[this.pc++]);
+                        this.updateFlags(this.regs[r1]);
+                        break;
+
+                    case ISA.INC.code: r1 = this.ram[this.pc++]; this.regs[r1]++; this.updateFlags(this.regs[r1]); break;
+                    case ISA.DEC.code: r1 = this.ram[this.pc++]; this.regs[r1]--; this.updateFlags(this.regs[r1]); break;
+
+                    case ISA.LDI.code:
+                        this.i = (this.ram[this.pc++] << 8) | this.ram[this.pc++]; break;
+                    case ISA.LD.code:
+                        this.regs[this.ram[this.pc++]] = this.ram[this.i]; break;
+                    case ISA.ST.code:
+                        this.ram[this.i] = this.regs[this.ram[this.pc++]]; break;
+
+                    case ISA.LD_DT.code: this.dt = this.ram[this.pc++]; break;
+                    case ISA.LD_R_DT.code: this.regs[this.ram[this.pc++]] = this.dt; break;
+
+                    case ISA.JMP.code: this.pc = (this.ram[this.pc] << 8) | this.ram[this.pc+1]; break;
+                    case ISA.JEQ.code: addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1]; this.pc = this.flagZ ? addr : this.pc+2; break;
+                    case ISA.JNE.code: addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1]; this.pc = !this.flagZ ? addr : this.pc+2; break;
+                    case ISA.JGT.code: addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1]; this.pc = (!this.flagZ && !this.flagN) ? addr : this.pc+2; break;
+					
+					case ISA.JLT.code: // القفز إذا كان أقل من (N=1 and Z=0)
+						addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1];
+						this.pc = (this.flagN && !this.flagZ) ? addr : this.pc+2;
+						break;
+					case ISA.JGE.code: // القفز إذا كان أكبر من أو يساوي (N=0)
+						addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1];
+						this.pc = (!this.flagN) ? addr : this.pc+2;
+						break;
+					case ISA.JLE.code: // القفز إذا كان أصغر من أو يساوي (N=1 or Z=1)
+						addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1];
+						this.pc = (this.flagN || this.flagZ) ? addr : this.pc+2;
+						break;
+						
+					case ISA.JZ.code: // القفز إذا كان علم الصفر محققاً
+    					addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1];
+    					this.pc = this.flagZ ? addr : this.pc+2;
+    					break;
+
+					case ISA.JNZ.code: // القفز إذا لم يكن علم الصفر محققاً
+    					addr = (this.ram[this.pc] << 8) | this.ram[this.pc+1];
+    					this.pc = !this.flagZ ? addr : this.pc+2;
+    					break;	
+						
+					case ISA.PUSH.code:
+						r1 = this.ram[this.pc++];
+						this.ram[this.sp--] = this.regs[r1]; // دفع قيمة المسجل للمكدس
+						break;
+					case ISA.POP.code:
+						r1 = this.ram[this.pc++];
+						this.regs[r1] = this.ram[++this.sp]; // استعادة القيمة من المكدس
+						break;
+					case ISA.CALL.code:
+						addr = (this.ram[this.pc++] << 8) | this.ram[this.pc++];
+						this.ram[this.sp--] = (this.pc >> 8) & 0xFF; // تخزين عنوان العودة (High)
+						this.ram[this.sp--] = this.pc & 0xFF;        // تخزين عنوان العودة (Low)
+						this.pc = addr;
+						break;
+					case ISA.RET.code:
+						let low = this.ram[++this.sp];
+						let high = this.ram[++this.sp];
+						this.pc = (high << 8) | low; // العودة للعنوان المخزن
+						break;
+						
+					case ISA.OR.code:
+						r1 = this.ram[this.pc++]; isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						this.regs[r1] |= this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.updateFlags(this.regs[r1]);
+						break;
+						case ISA.XOR.code:
+						r1 = this.ram[this.pc++]; isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						this.regs[r1] ^= this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.updateFlags(this.regs[r1]);
+						break;
+					case ISA.NOT.code:
+						r1 = this.ram[this.pc++];
+						this.regs[r1] = ~this.regs[r1];
+						this.updateFlags(this.regs[r1]);
+						break;
+					
+					// --- الدفعة (1): القفز المشروط والتحكم --- 
+
+					case ISA.CALL_Z.code: // استدعاء إذا كان علم الصفر محققاً
+						addr = (this.ram[this.pc++] << 8) | this.ram[this.pc++];
+						if (this.flagZ) {
+							this.ram[this.sp--] = (this.pc >> 8) & 0xFF;
+							this.ram[this.sp--] = this.pc & 0xFF;
+							this.pc = addr;
+						}
+						break;
+
+					case ISA.CALL_NZ.code: // استدعاء إذا لم يكن علم الصفر محققاً
+						addr = (this.ram[this.pc++] << 8) | this.ram[this.pc++];
+						if (!this.flagZ) {
+							this.ram[this.sp--] = (this.pc >> 8) & 0xFF;
+							this.ram[this.sp--] = this.pc & 0xFF;
+							this.pc = addr;
+						}
+						break;
+
+					case ISA.RET_Z.code: // عودة إذا كان علم الصفر محققاً
+						if (this.flagZ) {
+							let low = this.ram[++this.sp];
+							let high = this.ram[++this.sp];
+							this.pc = (high << 8) | low;
+						}
+						break;
+
+					case ISA.RET_NZ.code: // عودة إذا لم يكن علم الصفر محققاً
+						if (!this.flagZ) {
+							let low = this.ram[++this.sp];
+							let high = this.ram[++this.sp];
+							this.pc = (high << 8) | low;
+						}
+						break;
+
+					case ISA.LD_DT_R.code: // شحن المؤقت من مسجل: DT = Rx 
+						r1 = this.ram[this.pc++];
+						this.dt = this.regs[r1];
+						break;
+
+					case ISA.WAIT_KEY.code: // انتظار ضغط أي زر وتخزينه في مسجل 
+						r1 = this.ram[this.pc++];
+						if (this.inputs === 0) { 
+							// إذا لم يتم ضغط أي زر، نعود بالـ PC خطوتين للخلف 
+							// ليبقى المعالج "معلقاً" في نفس الأمر حتى يحدث إدخال
+							this.pc -= 2; 
+						} else {
+							// تخزين قيمة الإدخال (البتات) في المسجل
+							this.regs[r1] = this.inputs;
+						}
+						break;
+					
+					// --- الدفعة (2): العمليات الحسابية المتقدمة والإزاحة ---
+
+					case ISA.MUL.code: // ضرب: Rx = Rx * Value
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.regs[r1] *= v;
+						this.updateFlags(this.regs[r1]);
+						break;
+
+					case ISA.DIV.code: // قسمة: Rx = Rx / Value
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						if (v !== 0) {
+							this.regs[r1] = Math.floor(this.regs[r1] / v);
+						} else {
+							this.flagC = true; // تعيين علم الحمل كإشارة لخطأ القسمة على صفر
+						}
+						this.updateFlags(this.regs[r1]);
+						break;
+
+					case ISA.MOD.code: // باقي القسمة: Rx = Rx % Value
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						if (v !== 0) this.regs[r1] %= v;
+						this.updateFlags(this.regs[r1]);
+						break;
+
+					case ISA.RAND.code: // رقم عشوائي: Rx = Random & Mask
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						// توليد رقم بين 0 و 255 ثم تطبيق القناع (Mask)
+						this.regs[r1] = (Math.floor(Math.random() * 256)) & v;
+						this.updateFlags(this.regs[r1]);
+						break;
+
+					case ISA.SHL.code: // إزاحة لليسار (ضرب في 2): Rx = Rx << Value
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.regs[r1] <<= v;
+						this.updateFlags(this.regs[r1]);
+						break;
+
+					case ISA.SHR.code: // إزاحة لليمين (قسمة على 2): Rx = Rx >> Value
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.regs[r1] >>= v;
+						this.updateFlags(this.regs[r1]);
+						break;	
+						
+					// --- الدفعة (3): التحكم في البتات وأعلام الحالة ---
+
+					case ISA.BIT_SET.code: // ضبط بت معين: Rx = Rx | (1 << Bit)
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.regs[r1] |= (1 << (v & 0x07)); // نستخدم v & 0x07 للتأكد من أن الإزاحة بين 0-7
+						break;
+
+					case ISA.BIT_RES.code: // تصغير/مسح بت معين: Rx = Rx & ~(1 << Bit)
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						this.regs[r1] &= ~(1 << (v & 0x07));
+						break;
+
+					case ISA.BIT_TEST.code: // فحص بت معين وتحديث علم الصفر (Z)
+						r1 = this.ram[this.pc++];
+						isRegReg = (r1 & 0x80) !== 0; r1 &= 0x7F;
+						v = this.fetchVal(isRegReg, this.ram[this.pc++]);
+						// إذا كان البت المختار قيمته 0، يصبح flagZ = true
+						this.flagZ = (this.regs[r1] & (1 << (v & 0x07))) === 0;
+						break;
+
+					case ISA.BSWAP.code: // تبديل النصفين (Nibble Swap): مثلاً 0xAB تصبح 0xBA
+						r1 = this.ram[this.pc++];
+						let val = this.regs[r1];
+						// تبديل أول 4 بتات مع آخر 4 بتات
+						this.regs[r1] = ((val & 0x0F) << 4) | ((val & 0xF0) >> 4);
+						this.updateFlags(this.regs[r1]);
+						break;
+
+					case ISA.PUSHF.code: // دفع الأعلام للمكدس كبايت واحد
+						let flags = (this.flagZ ? 1 : 0) | (this.flagN ? 2 : 0) | (this.flagC ? 4 : 0);
+						this.push(flags);
+						break;
+
+					case ISA.POPF.code: // استعادة الأعلام من المكدس
+						let f = this.pop();
+						this.flagZ = (f & 1) !== 0;
+						this.flagN = (f & 2) !== 0;
+						this.flagC = (f & 4) !== 0;
+						break;	
+					
+					case ISA.PALETTE.code: // تغيير لوحة الألوان
+						// نفترض وجود متغير paletteMode في الـ CPU لاستخدامه في الرسم
+						this.paletteMode = this.ram[this.pc++]; 
+						break;
+
+					case ISA.SCROLL_X.code: // إزاحة الشاشة أفقياً
+						this.scrollX = this.ram[this.pc++];
+						break;
+
+					case ISA.SCROLL_Y.code: // إزاحة الشاشة رأسياً
+						this.scrollY = this.ram[this.pc++];
+						break;
+
+					case ISA.ADD_I.code: 
+						let operand = this.ram[this.pc++]; // قراءة البايت الخاص بالمعامل (R3)
+						let isReg = (operand & 0x80) !== 0; 
+						let valIndex = operand & 0x7F;
+
+						let valToAdd = this.fetchVal(isReg, valIndex); 
+    
+						this.i = (this.i + valToAdd) & 0xFFFF;
+
+					// --- الإضافة المنقذة ---
+					this.pc++; // استهلاك بايت الحشو الزائد (الصفر) لكي ينتقل الـ PC للتعليمة التالية
+					// ----------------------
+					break;
+					
+                    // --- Advanced 2BPP GPU DRAW ---
+                    case ISA.DRAW.code:
+                        let rx = this.regs[this.ram[this.pc++]];
+                        let ry = this.regs[this.ram[this.pc++]];
+                        let height = this.ram[this.pc++];
+                        
+                        this.regs[15] = 0; // Collision flag
+                        
+                        // VRAM is at 0x8000, 128x128 pixels.
+                        // In VRAM, 1 byte = 4 pixels (2BPP).
+                        // Width = 128 pixels = 32 bytes per row.
+                        
+                        for (let row = 0; row < height; row++) {
+                            // A sprite row is 8 pixels wide = 2 bytes in memory (I)
+                            let byte1 = this.ram[this.i + (row * 2)];
+                            let byte2 = this.ram[this.i + (row * 2) + 1];
+                            
+                            // Combine into a 16-bit word to extract 8 x 2-bit pixels easily
+                            let pixelsData = (byte1 << 8) | byte2; 
+                            
+                            for (let col = 0; col < 8; col++) {
+                                // Extract 2 bits for current pixel (from left to right)
+                                let shift = 14 - (col * 2);
+                                let colorIdx = (pixelsData >> shift) & 0x03;
+                                
+                                if (colorIdx !== 0) { // 00 is transparent
+                                    let px = (rx + col) % 128;
+                                    let py = (ry + row) % 128;
+                                    
+                                    // Calculate VRAM address
+                                    let vramByteIdx = 0x8000 + (py * 32) + Math.floor(px / 4);
+                                    let pxShift = 6 - ((px % 4) * 2);
+                                    
+                                    // Read current VRAM
+                                    let currentVram = this.ram[vramByteIdx];
+                                    let currentColor = (currentVram >> pxShift) & 0x03;
+                                    
+                                    if(currentColor !== 0) this.regs[15] = 1; // Collision!
+                                    
+                                    // Overwrite color
+                                    let mask = ~(0x03 << pxShift);
+                                    this.ram[vramByteIdx] = (currentVram & mask) | (colorIdx << pxShift);
+                                }
+                            }
+                        }
+                        break;
+
+                    default:
+                        // Ignore unimplemented for now
+                        let t = 'NONE';
+                        for (let k in ISA) if(ISA[k].code===op) { t = ISA[k].type; break; }
+                        this.pc += getOpcodeSize(t) - 1; 
+                        break;
+                }
+            }
+        }
+
+        // ==========================================
+        // 4. GUI & Emulation Loop
+        // ==========================================
+        const sys = new System();
+        const canvas = document.getElementById('display');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const imgData = ctx.createImageData(128, 128);
+        
+        // Fill canvas with background initially
+        for(let i=0; i<imgData.data.length; i+=4) {
+            imgData.data[i]=155; imgData.data[i+1]=188; imgData.data[i+2]=15; imgData.data[i+3]=255;
+        }
+        ctx.putImageData(imgData, 0, 0);
+
+        let raf = null;
+        let lastTime = performance.now();
+
+        // Setup DOM Arrays
+        const regDOM = [];
+        const ramCellsDOM = [];
+        let currentRamPage = 0;
+
+        function initDOM() {
+            const regsDiv = document.getElementById('regs');
+            for(let i=0; i<16; i++) {
+                let div = document.createElement('div');
+                div.className = 'bg-slate-800 p-1 rounded border border-slate-700';
+                div.innerHTML = `R${i.toString(16).toUpperCase()}: <span class="text-sky-400">0</span>`;
+                regsDiv.appendChild(div);
+                regDOM.push(div.querySelector('span'));
+            }
+
+            const ramSelect = document.getElementById('ram-page-select');
+            for(let i=0; i<256; i++) {
+                let opt = document.createElement('option');
+                opt.value = i;
+                opt.innerText = `Page 0x${(i*256).toString(16).padStart(4,'0').toUpperCase()}`;
+                if(i===0x80) opt.innerText += " (VRAM)";
+                if(i===0xE0) opt.innerText += " (IO)";
+                ramSelect.appendChild(opt);
+            }
+
+            const ramDiv = document.getElementById('ram-view');
+            for(let i=0; i<256; i++) {
+                let cell = document.createElement('div');
+                cell.className = 'ram-cell';
+                ramDiv.appendChild(cell);
+                ramCellsDOM.push(cell);
+            }
+            
+            ramSelect.addEventListener('change', e => {
+                currentRamPage = parseInt(e.target.value);
+                updateUI();
+            });
+        }
+
+        function renderVRAM() {
+            // VRAM starts at 0x8000, length 4096 bytes.
+            let vramPtr = 0x8000;
+            let pIdx = 0;
+            
+            for (let i = 0; i < 4096; i++) {
+                let byte = sys.ram[vramPtr++];
+                
+                // Extract 4 pixels from byte
+                for(let p=0; p<4; p++) {
+                    let shift = 6 - (p * 2);
+                    let colorIdx = (byte >> shift) & 0x03;
+                    let color = sys.palette[colorIdx];
+                    
+                    // If 00 (transparent), draw the bg color (index 0)
+                    if(colorIdx === 0) color = sys.palette[0];
+                    
+                    imgData.data[pIdx++] = color[0];
+                    imgData.data[pIdx++] = color[1];
+                    imgData.data[pIdx++] = color[2];
+                    imgData.data[pIdx++] = 255; // Alpha
+                }
+            }
+            ctx.putImageData(imgData, 0, 0);
+        }
+
+        function updateUI() {
+            for(let i=0; i<16; i++) regDOM[i].innerText = sys.regs[i];
+            
+            document.getElementById('pc-val').innerText = '0x' + sys.pc.toString(16).padStart(4,'0').toUpperCase();
+            document.getElementById('i-val').innerText = '0x' + sys.i.toString(16).padStart(4,'0').toUpperCase();
+            document.getElementById('sp-val').innerText = '0x' + sys.sp.toString(16).padStart(4,'0').toUpperCase();
+            document.getElementById('dt-val').innerText = sys.dt;
+            
+            document.getElementById('flag-z').style.color = sys.flagZ ? '#a3e635' : '';
+            document.getElementById('flag-n').style.color = sys.flagN ? '#ef4444' : '';
+            document.getElementById('flag-c').style.color = sys.flagC ? '#eab308' : '';
+
+            // Update RAM
+            let offset = currentRamPage * 256;
+            for(let i=0; i<256; i++) {
+                let addr = offset + i;
+                let val = sys.ram[addr].toString(16).padStart(2,'0').toUpperCase();
+                ramCellsDOM[i].innerText = val;
+                
+                let classes = 'ram-cell';
+                if(addr === sys.pc) classes += ' pc-active';
+                else if(addr >= 0x8000 && addr < 0xA000 && sys.ram[addr]>0) classes += ' vram-data';
+                else if(sys.ram[addr] > 0) classes += ' data';
+                ramCellsDOM[i].className = classes;
+            }
+        }
+
+        // --- Hardware Loop ---
+        function runFrame(time) {
+            if(!sys.isRunning) return;
+            
+            // 60Hz Timers update
+            if (time - lastTime >= 16.6) {
+                if(sys.dt > 0) sys.dt--;
+                lastTime = time;
+                
+                // Render Screen 60 times a second
+                renderVRAM();
+                updateUI();
+            }
+
+            // Execute instructions rapidly (~1000 per frame)
+            for(let i=0; i<1000; i++) {
+                if(sys.halted) break;
+                sys.clock();
+            }
+
+            if(!sys.halted) raf = requestAnimationFrame(runFrame);
+            else {
+                sys.isRunning = false;
+                document.getElementById('btnRun').classList.replace('bg-red-600', 'bg-green-600');
+                document.getElementById('btnRun').innerText = "تشغيل";
+            }
+        }
+
+        // --- Controls & Inputs ---
+        const keyMap = {
+            'ArrowUp': 0, 'ArrowDown': 1, 'ArrowLeft': 2, 'ArrowRight': 3,
+            'z': 4, 'x': 5, 'c': 6, 'v': 7 // A, B, X, Y
+        };
+
+        function setInput(bit, isPressed) {
+            if(isPressed) sys.inputs |= (1 << bit);
+            else sys.inputs &= ~(1 << bit);
+            
+            // Visual feedback on UI
+            const btn = document.querySelector(`[data-bit="${bit}"]`);
+            if(btn) {
+                if(isPressed) btn.classList.add('pressed');
+                else btn.classList.remove('pressed');
+            }
+        }
+
+        window.addEventListener('keydown', e => {
+            let key = e.key.toLowerCase();
+            if(e.key.startsWith('Arrow')) key = e.key;
+            if(keyMap[key] !== undefined) { e.preventDefault(); setInput(keyMap[key], true); }
+        });
+        window.addEventListener('keyup', e => {
+            let key = e.key.toLowerCase();
+            if(e.key.startsWith('Arrow')) key = e.key;
+            if(keyMap[key] !== undefined) setInput(keyMap[key], false);
+        });
+
+        // Click controls for mobile/mouse
+        document.querySelectorAll('.dpad-btn, .action-btn').forEach(btn => {
+            btn.addEventListener('mousedown', () => setInput(btn.dataset.bit, true));
+            btn.addEventListener('mouseup', () => setInput(btn.dataset.bit, false));
+            btn.addEventListener('mouseleave', () => setInput(btn.dataset.bit, false));
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); setInput(btn.dataset.bit, true); });
+            btn.addEventListener('touchend', (e) => { e.preventDefault(); setInput(btn.dataset.bit, false); });
+        });
+
+        // --- Buttons ---
+        document.getElementById('btnAssemble').addEventListener('click', () => {
+            try {
+                let code = document.getElementById('asm-editor').value;
+                let rom = Assembler.assemble(code);
+                sys.loadROM(rom);
+                document.getElementById('assemble-status').innerText = `نجاح! الحجم: ${rom.length} Bytes`;
+                updateUI();
+                renderVRAM();
+            } catch(e) {
+                console.error(e);
+                document.getElementById('assemble-status').innerText = "خطأ في الصياغة!";
+            }
+        });
+
+        document.getElementById('btnRun').addEventListener('click', (e) => {
+            if(sys.isRunning) {
+                sys.isRunning = false;
+                cancelAnimationFrame(raf);
+                e.target.classList.replace('bg-red-600', 'bg-green-600');
+                e.target.innerText = "تشغيل";
+            } else {
+                sys.isRunning = true;
+                e.target.classList.replace('bg-green-600', 'bg-red-600');
+                e.target.innerText = "إيقاف";
+                lastTime = performance.now();
+                requestAnimationFrame(runFrame);
+            }
+        });
+
+        // ROM Export
+        document.getElementById('btnExportROM').addEventListener('click', () => {
+            try {
+                let code = document.getElementById('asm-editor').value;
+                let rom = Assembler.assemble(code); // Assemble fresh
+                let blob = new Blob([rom], {type: "application/octet-stream"});
+                let url = URL.createObjectURL(blob);
+                let a = document.createElement('a');
+                a.href = url; a.download = 'game.rom';
+                a.click();
+                URL.revokeObjectURL(url);
+            } catch(e) { alert("يجب التأكد من صحة الكود قبل التصدير!"); }
+        });
+
+        // ROM Import
+        document.getElementById('importROM').addEventListener('change', (e) => {
+            let file = e.target.files[0];
+            if(!file) return;
+            let reader = new FileReader();
+            reader.onload = function(evt) {
+                let buffer = new Uint8Array(evt.target.result);
+                sys.loadROM(buffer);
+                document.getElementById('assemble-status').innerText = `تم تحميل ROM (${buffer.length} Bytes)`;
+                updateUI();
+            };
+            reader.readAsArrayBuffer(file);
+        });
+		
+		// 1. وظيفة تنفيذ أمر واحد فقط
+		function executeStep() {
+    		if (sys.isRunning) return; // لا تسمح بالخطوة إذا كان الجهاز يعمل تلقائياً
+    
+    		sys.clock();       // تنفيذ نبضة ساعة واحدة (أمر واحد)
+    		renderVRAM();      // تحديث الشاشة
+    		updateUI();        // تحديث قيم المسجلات والذاكرة في الواجهة
+    
+    		document.getElementById('assemble-status').innerText = "وضع التصحيح: خطوة واحدة";
+		}
+
+		// 2. ربط الزر في الواجهة
+		document.getElementById('btnStep').addEventListener('click', executeStep);
+
+		// 3. ربط مفتاح الكيبورد (I)
+		window.addEventListener('keydown', e => {
+    		if (e.key.toLowerCase() === 'i') {
+        		executeStep();
+    		}
+		});
+		
+		
+		// --- تفعيل وضع ملء الشاشة (Fullscreen) ---
+		document.getElementById('btnFullscreen').addEventListener('click', () => {
+    		const canvas = document.getElementById('display');
+    		if (canvas.requestFullscreen) {
+        		canvas.requestFullscreen();
+    		} else if (canvas.mozRequestFullScreen) { // لمتصفح Firefox
+        		canvas.mozRequestFullScreen();
+    		} else if (canvas.webkitRequestFullscreen) { // لمتصفحات Chrome و Safari
+        		canvas.webkitRequestFullscreen();
+    		} else if (canvas.msRequestFullscreen) { // لمتصفح Edge/IE
+        		canvas.msRequestFullscreen();
+    		}
+		});
+
+		// --- نظام قراءة مجلد examples ديناميكياً عبر GitHub API ---
+		async function setupGitHubExamples() {
+    		const selectEl = document.getElementById('exampleSelect');
+    		const editorEl = document.getElementById('asm-editor'); // محرر النصوص لديك
+    
+    		// استخراج اسم المستخدم واسم المستودع تلقائياً من رابط GitHub Pages الخاص بك
+    		// الرابط الافتراضي يكون: https://username.github.io/repository-name/
+    		const hostname = window.location.hostname;
+    		const pathname = window.location.pathname.split('/').filter(Boolean);
+    
+    		// التحقق من أن الموقع يعمل فعلياً على استضافة GitHub Pages
+    		if (!hostname.includes('github.io') || pathname.length === 0) {
+        		console.warn("نظام قراءة المجلد التلقائي يعمل فقط عند رفع الموقع وتشغيله على GitHub Pages.");
+				selectEl.innerHTML = '<option value="">-- يعمل فقط على GitHub Pages --</option>';
+        		return;
+    		}
+    
+    		const username = hostname.split('.')[0];
+    		const repoName = pathname[0];
+    
+    		try {
+        		// الاتصال بـ GitHub API لقراءة محتويات المجلد الفعلي بدون أي أسماء مسبقة
+        		const apiUrl = `https://api.github.com/repos/${username}/${repoName}/contents/examples`;
+        		const response = await fetch(apiUrl);
+        
+        		if (!response.ok) throw new Error("تعذر قراءة مجلد examples");
+        
+        		const folderContents = await response.json();
+        
+        		// تصفية المحتويات لأخذ الملفات التي تنتهي بـ .asm فقط
+        		const asmFiles = folderContents.filter(item => item.type === 'file' && item.name.toLowerCase().endsWith('.asm'));
+        
+        		if (asmFiles.length === 0) {
+            		selectEl.innerHTML = '<option value="">لا توجد ملفات .asm داخل المجلد</option>';
+            		return;
+        				}
+        
+        		// تفريغ القائمة وبناء خيارات الملفات الفعليه الموجودة بالمجلد
+        		selectEl.innerHTML = '<option value="">-- اختر لعبة للتجربة --</option>';
+        		asmFiles.forEach(file => {
+            		const option = document.createElement('option');
+            		option.value = file.path; // المسار الفعلي للملف مثل: examples/game.asm
+            		option.textContent = file.name; // اسم الملف الذي سيظهر للمستخدم
+            		selectEl.appendChild(option);
+        		});
+        
+    		} catch (error) {
+        		console.error("خطأ أثناء جلب الملفات من GitHub:", error);
+        		selectEl.innerHTML = '<option value="">خطأ في قراءة مجلد examples</option>';
+    		}
+    
+    		// عند قيام المستخدم باختيار أي ملف من القائمة المنسدلة
+    		selectEl.addEventListener('change', async (e) => {
+        		const filePath = e.target.value;
+        		if (!filePath) return;
+        
+        		try {
+            		// جلب كود الملف النصي مباشرة من المجلد الفعلي
+            		const fileResponse = await fetch(filePath);
+            		if (!fileResponse.ok) throw new Error("فشل في تحميل كود الملف");
+            
+            		const asmCode = await fileResponse.text();
+            
+            		// حقن الكود داخل الـ Text Box الخاص بالمحاكي
+            		editorEl.value = asmCode;
+            
+            		// تشغيل زر التجميع (Build) تلقائياً لتحديث الواجهة وتشغيل اللعبة فوراً
+            		document.getElementById('btnAssemble').click(); //
+            		document.getElementById('assemble-status').innerText = `تم تحميل الملف وتجميعه بنجاح!`; //
+            
+        		} catch (err) {
+            		console.error(err);
+            		alert("حدث خطأ أثناء تحميل كود الملف المختار.");
+        		}
+    		});
+		}
+
+		// استدعاء الدالة لتبدأ العمل فوراً عند تحميل الصفحة
+		setupGitHubExamples();
+
+        initDOM();
+        setTimeout(() => document.getElementById('btnAssemble').click(), 200);
+
+    </script>
+</body>
+</html>
